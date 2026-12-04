@@ -92,7 +92,8 @@ input[type=file]{font-size:14px;color:var(--mut);width:100%}
     <div class="row"><label for="skip">앞부분 제외(초)</label><input type="number" id="skip" value="3" min="0" step="1" style="width:90px;flex:0 0 auto">
       <label for="skipEnd">뒷부분 제외(초)</label><input type="number" id="skipEnd" value="2" min="0" step="1" style="width:90px;flex:0 0 auto"></div>
     <div class="row"><button id="btnAna" class="go">분석하기</button></div>
-    <p class="note">갤럭시 음성 녹음 앱(m4a)·동영상(mp4) 모두 됩니다. 평균 = 전체 구간 파워 평균, 최고값 = 0.34초 구간 중 최대.</p>
+    <p class="note" id="anaDone" style="color:var(--avg);font-weight:600" hidden></p>
+    <p class="note">결과는 화면 맨 위 그래프와 맨 아래 표·EQ 제안에 나옵니다(분석이 끝나면 그래프로 자동 이동). 갤럭시 음성 녹음 앱(m4a)·동영상(mp4) 모두 됩니다. 평균 = 전체 구간 파워 평균, 최고값 = 0.34초 구간 중 최대.</p>
   </div>
 
   <div class="pan">
@@ -247,7 +248,7 @@ $('avgMode').onchange=()=>{};
 // ---------- file analysis ----------
 function fftPow(re,im){const n=re.length;for(let i=1,j=0;i<n;i++){let bit=n>>1;for(;j&bit;bit>>=1)j^=bit;j^=bit;if(i<j){[re[i],re[j]]=[re[j],re[i]];[im[i],im[j]]=[im[j],im[i]]}}
  for(let len=2;len<=n;len<<=1){const ang=-2*Math.PI/len,wr=Math.cos(ang),wi=Math.sin(ang);for(let i=0;i<n;i+=len){let cr=1,ci=0;for(let j=0;j<len/2;j++){const a=i+j,b=a+len/2,tr=re[b]*cr-im[b]*ci,ti=re[b]*ci+im[b]*cr;re[b]=re[a]-tr;im[b]=im[a]-ti;re[a]+=tr;im[a]+=ti;const nr=cr*wr-ci*wi;ci=cr*wi+ci*wr;cr=nr}}}}
-$('btnAna').onclick=async()=>{const f=$('file').files[0];if(!f){msg('먼저 녹음 파일을 고르세요.');return}msg('분석 중…');
+$('btnAna').onclick=async()=>{const f=$('file').files[0];if(!f){msg('먼저 녹음 파일을 고르세요.');return}msg('분석 중…');const bA=$('btnAna');bA.disabled=true;bA.textContent='분석 중… 0%';$('anaDone').hidden=true;
  try{if(raf)stopMic();ac=ac||new AudioContext();const ab=await f.arrayBuffer();const au=await ac.decodeAudioData(ab);const sr=au.sampleRate;
   let x=au.getChannelData(0);if(au.numberOfChannels>1){const y=au.getChannelData(1);const m=new Float32Array(x.length);for(let i=0;i<x.length;i++)m[i]=(x[i]+y[i])/2;x=m}
   const s0=Math.floor((+$('skip').value||0)*sr),s1=x.length-Math.floor((+$('skipEnd').value||0)*sr);if(s1-s0<sr*5){msg('분석 구간이 5초보다 짧습니다. 제외 시간을 줄이거나 더 길게 녹음하세요.');return}
@@ -256,11 +257,12 @@ $('btnAna').onclick=async()=>{const f=$('file').files[0];if(!f){msg('먼저 녹�
   const re=new Float64Array(N),im=new Float64Array(N),P=new Float64Array(N/2);let cnt=0;
   for(let s=s0;s+N<=s1;s+=hop){for(let i=0;i<N;i++){re[i]=x[s+i]*w[i];im[i]=0}fftPow(re,im);for(let i=0;i<N/2;i++)P[i]=(re[i]*re[i]+im[i]*im[i])*2/(wsum*sr);
    [3,6].forEach(n=>{const bp=bandPow(P,df,BANDS[n]),A=acc[n];const fd=new Float32Array(bp.length);for(let i=0;i<bp.length;i++){A.sum[i]+=bp[i];const d=db(bp[i]);fd[i]=d;if(d>A.pk[i])A.pk[i]=d}A.fr.push(fd)});cnt++;
-   if(cnt%40==0)await new Promise(r=>setTimeout(r,0))}
+   if(cnt%40==0){bA.textContent='분석 중… '+Math.round((s-s0)/(s1-s0)*100)+'%';await new Promise(r=>setTimeout(r,0))}}
   let peak=0;for(let i=s0;i<s1;i++){const v=Math.abs(x[i]);if(v>peak)peak=v}
   cur={src:'file',name:f.name};[3,6].forEach(n=>{const A=acc[n],k=BANDS[n].length;const avg=Array.from(A.sum,v=>db(v/cnt));const sd=[];for(let i=0;i<k;i++){let m=0;A.fr.forEach(r=>m+=r[i]);m/=cnt;let v=0;A.fr.forEach(r=>v+=(r[i]-m)**2);sd.push(Math.sqrt(v/Math.max(1,cnt-1)))}cur[n]={avg,pk:Array.from(A.pk),sd}});
-  readout();msg(`${((s1-s0)/sr).toFixed(1)}초 구간, ${cnt}프레임 분석 완료.`+(peak>0.98?' ⚠ 녹음이 클리핑(찌그러짐)됐을 수 있습니다. 볼륨을 낮추고 다시 녹음하세요.':''));draw();table();status()}
- catch(e){msg('이 파일을 읽지 못했습니다 ('+(e&&e.message||e)+'). m4a·mp4·wav로 다시 시도하세요.')}};
+  readout();msg(`${((s1-s0)/sr).toFixed(1)}초 구간, ${cnt}프레임 분석 완료.`+(peak>0.98?' ⚠ 녹음이 클리핑(찌그러짐)됐을 수 있습니다. 볼륨을 낮추고 다시 녹음하세요.':''));draw();table();status();bA.disabled=false;bA.textContent='분석하기';$('anaDone').hidden=false;$('anaDone').textContent='✓ 분석 완료 · '+f.name+' → 위 그래프 / 아래 표 확인';if(!$('snapName').value)$('snapName').value=f.name.replace(/\.[^.]+$/,'');setTimeout(()=>$('ro').scrollIntoView({behavior:'smooth',block:'start'}),100)}
+ catch(e){msg('이 파일을 읽지 못했습니다 ('+(e&&e.message||e)+'). m4a·mp4·wav로 다시 시도하세요.')}
+ finally{const b=$('btnAna');if(b.disabled){b.disabled=false;b.textContent='분석하기'}}};
 
 // ---------- tabs ----------
 function setMode(m){mode=m;$('tabLive').className=m=='live'?'on':'';$('tabFile').className=m=='file'?'on':'';$('livePan').hidden=m!='live';$('filePan').hidden=m!='file';draw()}
